@@ -1,0 +1,34 @@
+@* Strongly type this view to ProductViewModel *@
+@model ProductCrud.Web.Models.ProductViewModel
+
+@{
+    @* Set the browser tab title *@
+    ViewData["Title"] = "Delete Product";
+}
+
+<h2>Delete Product</h2>
+<p class="text-danger">Are you sure you want to delete this product? This will remove both the SQL record and the Blob image.</p>
+
+<div class="card p-3 mb-3" style="max-width: 480px;">
+    @if (!string.IsNullOrEmpty(Model.ImageUrl))
+    {
+        <img src="@Model.ImageUrl" alt="@Model.Name" width="140" class="img-thumbnail mb-3" />
+    }
+    <dl class="row mb-0">
+        <dt class="col-sm-4">Name</dt>
+        <dd class="col-sm-8">@Model.Name</dd>
+
+        <dt class="col-sm-4">Category</dt>
+        <dd class="col-sm-8">@Model.Category</dd>
+
+        <dt class="col-sm-4">Price</dt>
+        <dd class="col-sm-8">@Model.Price.ToString("C")</dd>
+    </dl>
+</div>
+
+@* Form posts to POST /Products/Delete/{id} *@
+<form asp-action="Delete" method="post">
+    <input type="hidden" asp-for="Id" />
+    <button type="submit" class="btn btn-danger">Confirm Delete</button>
+    <a asp-action="Index" class="btn btn-secondary">Cancel</a>
+</form>
