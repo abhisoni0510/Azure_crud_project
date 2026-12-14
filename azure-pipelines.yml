@@ -1,0 +1,145 @@
+# Trigger this CI/CD pipeline automatically whenever code is pushed or a PR is merged into the main branch.
+trigger:
+  # Watch only the main branch for deployments.
+  branches:
+    # Include the main branch.
+    include:
+      - main
+
+# Run the pipeline on a Microsoft-hosted Linux build agent.
+pool:
+  # Use the latest Ubuntu Linux VM image.
+  vmImage: 'ubuntu-latest'
+
+# Define reusable variables for build configuration and project paths.
+variables:
+  # Build in Release mode for optimized production performance.
+  buildConfiguration: 'Release'
+  # Path to the Backend Web API project file.
+  apiProject: 'ProductCrud.API/ProductCrud.API.csproj'
+  # Path to the Frontend MVC Web project file.
+  webProject: 'ProductCrud.Web/ProductCrud.Web.csproj'
+
+# Define the pipeline stages: Build first, then Deploy to Azure App Services.
+stages:
+  # Stage 1 (CI): Restore, build, and publish both .NET 10 projects.
+  - stage: Build
+    # Human-readable name shown in Azure DevOps UI.
+    displayName: 'CI - Build & Publish .NET 10 Apps'
+    jobs:
+      # Define the build job.
+      - job: BuildJob
+        # Display name for this job.
+        displayName: 'Build API & Web'
+        steps:
+          # Step 1: Install the .NET 10 SDK on the Linux build agent.
+          - task: UseDotNet@2
+            # Display name in pipeline logs.
+            displayName: 'Install .NET 10 SDK'
+            inputs:
+              # Install the full .NET SDK (required to build and publish).
+              packageType: 'sdk'
+              # Target .NET 10.0.x version matching both .csproj files.
+              version: '10.0.x'
+
+          # Step 2: Publish ProductCrud.API into a zip package inside ArtifactStagingDirectory/api.
+          - task: DotNetCoreCLI@2
+            # Display name in pipeline logs.
+            displayName: 'Publish ProductCrud.API'
+            inputs:
+              # Run dotnet publish.
+              command: 'publish'
+              # Do not treat this as a single-web-project auto-zip; use our explicit projects path.
+              publishWebProjects: false
+              # Specify the API .csproj file.
+              projects: '$(apiProject)'
+              # Compile in Release configuration and output to the api staging folder.
+              arguments: '--configuration $(buildConfiguration) --output $(Build.ArtifactStagingDirectory)/api'
+              # Zip the published folder so AzureWebApp@1 can deploy it cleanly.
+              zipAfterPublish: true
+
+          # Step 3: Publish ProductCrud.Web into a zip package inside ArtifactStagingDirectory/web.
+          - task: DotNetCoreCLI@2
+            # Display name in pipeline logs.
+            displayName: 'Publish ProductCrud.Web'
+            inputs:
+              # Run dotnet publish.
+              command: 'publish'
+              # Use our explicit projects path.
+              publishWebProjects: false
+              # Specify the Web .csproj file.
+              projects: '$(webProject)'
+              # Compile in Release configuration and output to the web staging folder.
+              arguments: '--configuration $(buildConfiguration) --output $(Build.ArtifactStagingDirectory)/web'
+              # Zip the published folder so AzureWebApp@1 can deploy it cleanly.
+              zipAfterPublish: true
+
+          # Step 4: Upload both zip artifacts to Azure DevOps so the Deploy stage can download them.
+          - task: PublishBuildArtifacts@1
+            # Display name in pipeline logs.
+            displayName: 'Publish Build Artifacts'
+            inputs:
+              # Upload everything in ArtifactStagingDirectory (both api and web zips).
+              PathtoPublish: '$(Build.ArtifactStagingDirectory)'
+              # Name the artifact bundle "drop".
+              ArtifactName: 'drop'
+
+  # Stage 2 (CD): Deploy both published zip packages to our 2 Linux Azure App Services.
+  - stage: Deploy
+    # Human-readable name shown in Azure DevOps UI.
+    displayName: 'CD - Deploy to Azure App Services'
+    # Wait until the Build stage succeeds before deploying.
+    dependsOn: Build
+    # Only run Deploy if Build succeeded.
+    condition: succeeded()
+    jobs:
+      # Define the deployment job.
+      - job: DeployJob
+        # Display name for this job.
+        displayName: 'Deploy API & Web'
+        steps:
+          # Step 1: Download the "drop" artifact created in the Build stage.
+          - task: DownloadBuildArtifacts@1
+            # Display name in pipeline logs.
+            displayName: 'Download Build Artifacts'
+            inputs:
+              # Download from the current pipeline run.
+              buildType: 'current'
+              # Download only the "drop" artifact.
+              downloadType: 'single'
+              # Artifact name matching PublishBuildArtifacts@1.
+              artifactName: 'drop'
+              # Save into System.ArtifactsDirectory.
+              downloadPath: '$(System.ArtifactsDirectory)'
+
+          # Step 2: Deploy ProductCrud.API zip to app-productcrud-api-abhishek.
+          - task: AzureWebApp@1
+            # Display name in pipeline logs.
+            displayName: 'Deploy ProductCrud.API'
+            inputs:
+              # Use our Azure Resource Manager Service Connection.
+              azureSubscription: 'azure-productcrud-sc'
+              # Target our Linux App Service.
+              appType: 'webAppLinux'
+              # Exact name of the API App Service in Azure Portal.
+              appName: 'app-productcrud-api-abhishek'
+              # Path to the zipped API package.
+              package: '$(System.ArtifactsDirectory)/drop/api/**/*.zip'
+              # Specify the .NET 10 runtime stack on Linux.
+              runtimeStack: 'DOTNETCORE|10.0'
+
+          # Step 3: Deploy ProductCrud.Web zip to app-productcrud-web-abhishek.
+          - task: AzureWebApp@1
+            # Display name in pipeline logs.
+            displayName: 'Deploy ProductCrud.Web'
+            inputs:
+              # Use our Azure Resource Manager Service Connection.
+              azureSubscription: 'azure-productcrud-sc'
+              # Target our Linux App Service.
+              appType: 'webAppLinux'
+              # Exact name of the Web App Service in Azure Portal.
+              appName: 'app-productcrud-web-abhishek'
+              # Path to the zipped Web package.
+              package: '$(System.ArtifactsDirectory)/drop/web/**/*.zip'
+              # Specify the .NET 10 runtime stack on Linux.
+              runtimeStack: 'DOTNETCORE|10.0'
